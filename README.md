@@ -1,67 +1,45 @@
-# Gdańsk-Real-Estate-Pricing-Model-and-Web-Scraper
-## Cel Projektu (Business Objective)
-Celem projektu było stworzenie narzędzia typu End-to-End do zautomatyzowanego pobierania, czyszczenia i analizy ofert z rynku nieruchomości w Gdańsku. Ostatecznym wynikiem jest w pełni interpretowalny model ekonometryczny, który wycenia wartość mieszkań na podstawie ich parametrów fizycznych oraz lokalizacji, przy zachowaniu odporności na problem przeuczenia (overfitting).
+# Gdańsk Apartment Prices — Web Scraper and Pricing Model
 
-## Architektura i Technologie (Tech Stack)
-* **Web Scraping:** Python, BeautifulSoup4, Requests
-* **Przetwarzanie Danych:** Pandas, NumPy, Regex (Wyrażenia regularne)
-* **Feature Engineering:** Geopy (Geokodowanie), One-Hot Encoding
-* **Machine Learning / Ekonometria:** statsmodels (OLS), scikit-learn (LinearRegression, RepeatedKFold)
-* **Wdrożenie (Deployment):** Streamlit, joblib
+I wanted to see how much location really adds to an apartment's price in Gdańsk, so I scraped listings from OLX myself, cleaned them and built an interpretable regression model. At the end I wrapped the model in a small Streamlit app that gives a rough price estimate.
 
-## Struktura Projektu (Project Structure)
-```text
-webscraper/
-│
-├── 01_scraper_olx.py                            # Skrypt pobierający dane z OLX
-├── 02_03_data_engineering_and_modeling.ipynb    # Notatnik Jupyter z czyszczeniem danych i modelowaniem
-├── app2.py                                      # Interaktywna aplikacja webowa (Streamlit)
-├── OLX_Mieszkania_Gdansk2.xlsx                   # Baza pobranych danych (przykładowa)
-├── requirements.txt                             # Plik z wymaganymi bibliotekami
-└── .gitignore                                   # Pliki ignorowane w repozytorium
+## Data
+- **Source:** apartment-for-sale listings in Gdańsk scraped from [OLX](https://www.olx.pl/nieruchomosci/mieszkania/sprzedaz/gdansk/) (`01_scraper_olx.py`, 15 result pages).
+- **Fields:** asking price, floor area and district.
+- **Size:** 235 raw listings → **138** after removing duplicates, listings without a district and obvious errors (e.g. price per m² above 30,000 PLN or total price below 150,000 PLN).
+- The raw data is in `OLX_Mieszkania_Gdansk2.xlsx`.
+
+## Approach
+1. **Scraping** — Requests + BeautifulSoup with pagination; price, area and district pulled out of listing text with regular expressions.
+2. **Cleaning** — fixing district names (OLX and map names don't always match), duplicates, outliers.
+3. **First models** — OLS of price on area and district dummies. With ~20 districts and only 138 listings, many district coefficients were not significant, so I grouped districts into **4 macro-regions** (city centre, southern residential areas, port/east, western outskirts; the port/east area is the reference category).
+4. **Log-lin model** — `log(price)` instead of price, which made the residual variance more stable and lets coefficients be read as percentage effects.
+5. **Validation** — 5-fold cross-validation repeated 10 times (50 train/test splits) with scikit-learn.
+6. **Diagnostics** — VIF for multicollinearity, residuals vs. fitted plot.
+7. **App** — Streamlit interface (`app2.py`): choose floor area and macro-region, get an estimate.
+
+## Results
+- **Cross-validated R² ≈ 0.64** (standard deviation ≈ 0.14 across folds — with this little data the result depends noticeably on the split).
+- **Area:** each extra m² raises the expected price by about **1.7%**, holding location fixed.
+- **Location:** apartments in the central belt (e.g. Śródmieście, Wrzeszcz, Oliwa) are about **38% more expensive** than comparable ones in the port/east districts.
+- All VIF values are below 3, so the grouped dummies don't cause multicollinearity problems.
+
+## Limitations
+- These are **asking prices**, not transaction prices, from a single scrape at one point in time.
+- **138 listings** is a small sample; the macro-region grouping was chosen by hand and would need more data to check properly.
+- The model uses only area and location — no floor, year of construction, condition or number of rooms, which explains much of the remaining variance.
+- The app converts the log prediction back with `exp()`, which gives roughly the median rather than the mean price (retransformation bias).
+
+## How to run
+```bash
+pip install -r requirements.txt
+python 01_scraper_olx.py                 # optional: scrape fresh data
+jupyter notebook 02_03_data_engineering_and_modeling.ipynb   # run all cells; the last one saves model_wyceny_gdansk.pkl
+streamlit run app2.py                    # needs model_wyceny_gdansk.pkl
 ```
 
-## Metodologia i Przebieg Badania
-Projekt składa się z dwóch głównych etapów:
-
-1. **Zbieranie danych (`01_scraper_olx.py`):** 
-   Napisanie własnego robota sieciowego (uwzględniającego paginację i "etykietę" scrapingu) w celu ekstrakcji surowych danych (Cena, Metraż, Lokalizacja) z portalu OLX.
-2. **Analiza, Inżynieria Cech i Modelowanie (`02_03_data_engineering_and_modeling.ipynb`):**
-   * Translacja brudnego tekstu na struktury danych.
-   * Obsługa braków danych i wartości odstających (Outliers).
-   * Transformacja zmiennych kategorycznych (dzielnice) z użyciem słowników i grupowanie w 4 kluczowe makroregiony w celu zapobiegania "klątwie wymiarowości".
-   * Transformacja logarytmiczna zmiennej zależnej (Log-Lin Model) w celu stabilizacji wariancji i spłaszczenia rozkładu cen.
-   * Zabezpieczenie przed idealną współliniowością (Dummy Variable Trap) poprzez celowe wykluczenie kategorii bazowej.
-   * Weryfikacja stabilności algorytmu za pomocą powtarzanej walidacji krzyżowej (Repeated 5-Fold CV na 50 iteracjach).
-   * Twarda diagnostyka ekonometryczna: weryfikacja braku współliniowości zmiennych za pomocą wskaźnika VIF (Variance Inflation Factor) oraz wizualna analiza reszt (Residuals vs Fitted plot) potwierdzająca homoskedastyczność.
-3. **Wdrożenie Modelu (`app2.py`):** 
-   Eksport wytrenowanego algorytmu i stworzenie interaktywnej aplikacji webowej w oparciu o framework Streamlit. Aplikacja posiada graficzny interfejs (GUI), który pozwala użytkownikowi końcowemu na wpisanie metrażu, wybór makroregionu i uzyskanie błyskawicznej, szacunkowej wyceny nieruchomości.
-
-## Główne Wnioski Analityczne (Insights)
-* **Model OLS (Log-Lin)** zredukowany do 4 kluczowych makroregionów osiągnął stabilną wartość **R² na poziomie ok. 64%** na danych testowych w walidacji krzyżowej.
-* **Znaczenie metrażu:** Każdy dodatkowy metr kwadratowy powierzchni zwiększa wycenę nieruchomości średnio o 1,65% (ceteris paribus).
-* **Premia za prestiż:** Algorytm potwierdził, że mieszkania zlokalizowane w obrębie centralnego pasma Gdańska (np. Wrzeszcz, Śródmieście, Oliwa) są wyceniane średnio o ~38% wyżej w stosunku do dzielnic przemysłowo-portowych (bazy).
-* **Pozytywna diagnostyka modelu:** Ostateczny model pomyślnie przeszedł testy założeń klasycznej regresji. Odpowiednie grupowanie makroregionów wyeliminowało problem współliniowości (wartości VIF bezpiecznie poniżej progu alarmowego), a transformacja Log-Lin skutecznie ustabilizowała wariancję błędów.
-
-## Prosta aplikacja
-
+## Demo
 
 https://github.com/user-attachments/assets/36f74620-f0a6-4db2-a48a-160caec85678
 
-
-
-## Jak uruchomić projekt (How to Run)
-1. **Sklonuj repozytorium** na swój komputer.
-2. **Zainstaluj wymagane biblioteki** za pomocą pliku `requirements.txt`:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. **Uruchomienie pobierania danych (opcjonalnie):**
-   ```bash
-   python 01_scraper_olx.py
-   ```
-4. **Uruchomienie analizy:** Otwórz Jupyter Notebook i uruchom plik `02_03_data_engineering_and_modeling.ipynb`.
-5. **Uruchomienie aplikacji webowej (Kalkulator Cen):**
-   Aby uruchomić interaktywny interfejs z poziomu przeglądarki, upewnij się, że jesteś w folderze z projektem i wpisz w terminalu:
-   ```bash
-   streamlit run app2.py
+## Tech stack
+Python · pandas · NumPy · Requests · BeautifulSoup · geopy · statsmodels · scikit-learn · Matplotlib · Streamlit · joblib
